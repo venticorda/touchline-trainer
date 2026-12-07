@@ -281,7 +281,7 @@ pub fn stat_tile(ui: &mut Ui, icon_s: &str, label: &str, value: &str, sub: &str,
     card(ui, |ui| {
         ui.horizontal(|ui| {
             ui.label(ic(icon_s).size(15.0).color(color));
-            ui.add(egui::Label::new(caps(label)).truncate());
+            ui.add(egui::Label::new(caps(label)).wrap()).on_hover_text(label);
         });
         ui.add_space(6.0);
         ui.horizontal(|ui| {
@@ -420,7 +420,7 @@ pub fn metric_row(ui: &mut Ui, name: &str, value: f32, color: Color32) {
     let w = ui.available_width();
     ui.horizontal(|ui| {
         ui.allocate_ui_with_layout(vec2((w - 44.0).max(40.0), 18.0), egui::Layout::left_to_right(egui::Align::Center), |ui| {
-            ui.add(egui::Label::new(RichText::new(name).size(13.0).color(TEXT_DIM)).truncate()).on_hover_text(name);
+            ui.add(egui::Label::new(RichText::new(name).size(13.0).color(TEXT_DIM)).wrap()).on_hover_text(name);
         });
         ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
             ui.label(RichText::new(format!("{value:.0}")).font(FontId::new(13.5, semibold())).color(color));

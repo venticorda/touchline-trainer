@@ -301,17 +301,17 @@ impl App {
             match res {
                 // automatisch: alleen een volledige, zekere uitlezing telt, en alleen als er iets veranderd is
                 Ok((a, _)) if auto && (a.gauges.len() < 17 || a.components.len() < 4 || a.gauges.iter().any(|g| g.doubt)) => {
-                    self.auto_note = t!("wacht op de Breakdown in FM", "waiting for the Breakdown in FM").to_string();
+                    self.auto_note = t!("Onzekere uitlezing; vorige waarden behouden", "Uncertain reading; previous values kept").to_string();
                 }
                 Ok((a, _)) if auto && same_values(&self.eff, &a.to_effectiveness("")) => {
-                    self.auto_note = t!(format!("geen verandering ({})", chrono::Local::now().format("%H:%M:%S")), format!("no change ({})", chrono::Local::now().format("%H:%M:%S"))).to_string();
+                    self.auto_note = if i18n::is_ru() { format!("Без изменений ({})", chrono::Local::now().format("%H:%M:%S")) } else { t!(format!("geen verandering ({})", chrono::Local::now().format("%H:%M:%S")), format!("no change ({})", chrono::Local::now().format("%H:%M:%S")) };
                 }
                 Err(_) if auto => {
                     self.auto_note = t!("wacht op de Breakdown in FM", "waiting for the Breakdown in FM").to_string();
                 }
                 Ok((a, src)) => {
                     if auto {
-                        self.auto_note = t!(format!("bijgewerkt ({})", chrono::Local::now().format("%H:%M:%S")), format!("updated ({})", chrono::Local::now().format("%H:%M:%S"))).to_string();
+                        self.auto_note = if i18n::is_ru() { format!("Обновлено ({})", chrono::Local::now().format("%H:%M:%S")) } else { t!(format!("bijgewerkt ({})", chrono::Local::now().format("%H:%M:%S")), format!("updated ({})", chrono::Local::now().format("%H:%M:%S")) };
                     }
                     let src_is_screen = src == t!("FM27-scherm", "FM27 screen");
                     let when = chrono::Local::now().format("%d-%m %H:%M");
@@ -324,18 +324,20 @@ impl App {
                         }
                     }
                     let _ = crate::save_effectiveness(&self.eff);
-                    let mut msg = t!(format!("{} van 17 meters gelezen.", a.gauges.len()), format!("Read {} of 17 gauges.", a.gauges.len())).to_string();
+                    let mut msg = if i18n::is_ru() { format!("Считано показателей: {} из 17.", a.gauges.len()) } else { t!(format!("{} van 17 meters gelezen.", a.gauges.len()), format!("Read {} of 17 gauges.", a.gauges.len())) };
                     if !a.lang.starts_with("english") {
-                        msg.push_str(&format!(" (FM: {})", a.lang));
+                        msg.push_str(&format!(" (FM: {})", if i18n::is_ru() && a.lang == "russian" { "русский" } else { &a.lang }));
                     }
                     // een meting die niet bij de kleur van de meter past: laten nakijken
-                    let doubts: Vec<&str> = a.gauges.iter().filter(|g| g.doubt).map(|g| g.factor.label()).collect();
+                    let doubts: Vec<&str> = a.gauges.iter().filter(|g| g.doubt).map(|g| i18n::factor_label(g.factor)).collect();
                     if !doubts.is_empty() {
                         msg.push(' ');
-                        msg.push_str(&t!(
+                        msg.push_str(&if i18n::is_ru() {
+                            format!("Проверьте показатели (цвет и заполнение не совпадают): {}. При необходимости исправьте значения вручную.", doubts.join(", "))
+                        } else { t!(
                             format!("Kijk na (kleur en vulling kloppen niet): {}. Pas aan met 'Waarden handmatig aanpassen'.", doubts.join(", ")),
                             format!("Please check (colour and fill disagree): {}. Fix them with 'Adjust values manually'.", doubts.join(", "))
-                        ));
+                        ) });
                     }
                     let incomplete = a.gauges.len() < 17 || a.components.len() < 4 || !doubts.is_empty();
                     if incomplete && src_is_screen {
@@ -397,7 +399,7 @@ impl App {
                     ui.add_space(2.0);
                 }
                 ui.with_layout(egui::Layout::bottom_up(egui::Align::Min), |ui| {
-                    ui.label(theme::faint(format!("v{}", env!("CARGO_PKG_VERSION"))));
+                    ui.label(theme::faint(format!("Touchline dev · FM27 {}", env!("CARGO_PKG_VERSION"))));
                     ui.add_space(6.0);
                     let mut lang = self.settings.lang;
                     if theme::segmented(ui, &mut lang, &[(Lang::Nl, "NL"), (Lang::En, "EN"), (Lang::Ru, "Русский")]) {
@@ -510,7 +512,7 @@ impl App {
 
     fn page_overview(&mut self, ui: &mut Ui, ctx: &egui::Context) {
         let subtitle = if self.has_data() {
-            t!(format!("Laatst uitgelezen: {}", self.eff.source), format!("Last read: {}", self.eff.source))
+            if i18n::is_ru() { format!("Последнее считывание: {}", self.eff.source) } else { t!(format!("Laatst uitgelezen: {}", self.eff.source), format!("Last read: {}", self.eff.source)) }
         } else {
             t!("Open in FM27 de Breakdown van Tactical Effectiveness en lees hem uit.", "Open the Tactical Effectiveness Breakdown in FM27 and read it.").to_string()
         };
