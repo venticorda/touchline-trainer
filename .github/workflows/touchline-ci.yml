@@ -1,0 +1,26 @@
+name: Touchline Windows CI
+on:
+  push:
+    branches: ['touchline/dev']
+  workflow_dispatch:
+permissions:
+  contents: read
+jobs:
+  windows:
+    runs-on: windows-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: dtolnay/rust-toolchain@stable
+      - run: cargo test --locked -p fm27-agent
+      - run: cargo test --locked -p fm27-trainer
+      - run: cargo build --locked --release -p fm27-trainer
+      - name: Package
+        shell: pwsh
+        run: |
+          New-Item -ItemType Directory -Force dist | Out-Null
+          Copy-Item target/release/fm27-trainer.exe "dist/Touchline Trainer.exe"
+          Copy-Item LICENSE, THIRD_PARTY.md "dist/"
+      - uses: actions/upload-artifact@v4
+        with:
+          name: Touchline-Trainer-Windows
+          path: dist/

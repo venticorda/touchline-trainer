@@ -30,14 +30,14 @@ pub fn run() -> Result<()> {
         .unwrap_or([1320.0, 880.0]);
     let options = eframe::NativeOptions {
         viewport: egui::ViewportBuilder::default()
-            .with_title("FM27 Trainer")
+            .with_title("Touchline Trainer")
             .with_inner_size(size)
             .with_min_inner_size([1040.0, 660.0])
             .with_icon(eframe::icon_data::from_png_bytes(include_bytes!("../assets/icon/icon_256.png")).unwrap_or_default()),
         ..Default::default()
     };
     eframe::run_native(
-        "FM27 Trainer",
+        "Touchline Trainer",
         options,
         Box::new(|cc| {
             theme::install(&cc.egui_ctx);
@@ -162,6 +162,7 @@ impl App {
         match std::env::var("FM27_LANG").as_deref() {
             Ok("nl") => settings.lang = Lang::Nl,
             Ok("en") => settings.lang = Lang::En,
+            Ok("ru") => settings.lang = Lang::Ru,
             _ => {}
         }
         i18n::set(settings.lang);
@@ -372,21 +373,21 @@ impl App {
                     });
                     ui.vertical(|ui| {
                         ui.add_space(1.0);
-                        ui.label(RichText::new("FM27 Trainer").font(egui::FontId::new(16.0, theme::bold())).color(theme::TEXT));
-                        ui.label(theme::faint("Tactical Effectiveness"));
+                        ui.label(RichText::new("Touchline Trainer").font(egui::FontId::new(16.0, theme::bold())).color(theme::TEXT));
+                        ui.label(theme::faint(i18n::display("Tactical Effectiveness")));
                     });
                 });
                 ui.add_space(22.0);
-                ui.label(theme::caps("Menu"));
+                ui.label(theme::caps(i18n::display("Menu")));
                 ui.add_space(4.0);
                 let items = [
                     (Page::Overview, icon::GAUGE, t!("Overzicht", "Overview")),
-                    (Page::Training, icon::BARBELL, "Training"),
-                    (Page::Planning, icon::CALENDAR_DOTS, "Planning"),
-                    (Page::Club, icon::BANK, "Club"),
+                    (Page::Training, icon::BARBELL, i18n::display("Training")),
+                    (Page::Planning, icon::CALENDAR_DOTS, i18n::display("Planning")),
+                    (Page::Club, icon::BANK, i18n::display("Club")),
                     (Page::Squad, icon::USERS_THREE, t!("Selectie", "Squad")),
                     (Page::Tactics, icon::STRATEGY, t!("Tactiek", "Tactics")),
-                    (Page::Sell, icon::HANDSHAKE, "Transfers"),
+                    (Page::Sell, icon::HANDSHAKE, i18n::display("Transfers")),
                     (Page::Settings, icon::GEAR_SIX, t!("Instellingen", "Settings")),
                 ];
                 for (p, ic, label) in items {
@@ -399,7 +400,7 @@ impl App {
                     ui.label(theme::faint(format!("v{}", env!("CARGO_PKG_VERSION"))));
                     ui.add_space(6.0);
                     let mut lang = self.settings.lang;
-                    if theme::segmented(ui, &mut lang, &[(Lang::Nl, "Nederlands"), (Lang::En, "English")]) {
+                    if theme::segmented(ui, &mut lang, &[(Lang::Nl, "NL"), (Lang::En, "EN"), (Lang::Ru, "Русский")]) {
                         self.settings.lang = lang;
                         i18n::set(lang);
                         self.save_settings();
@@ -516,7 +517,7 @@ impl App {
         let busy = self.analysis_rx.is_some();
         let mut read = false;
         let mut file = false;
-        theme::page_header(ui, "Tactical Effectiveness", &subtitle, |ui| {
+        theme::page_header(ui, i18n::display("Tactical Effectiveness"), &subtitle, |ui| {
             if theme::button(ui, icon::EXPORT, t!("Uit bestand", "From file"), !busy).clicked() {
                 file = true;
             }
@@ -579,7 +580,7 @@ impl App {
                 let v = self.eff.component(*c);
                 let col = theme::rgb(level_color(v));
                 let ic = [icon::TARGET, icon::SOCCER_BALL, icon::USERS_THREE, icon::EYE][i];
-                theme::stat_tile(&mut cols[i], ic, c.label(), &format!("{v:.0}"), level_name(v), col, Some(v));
+                theme::stat_tile(&mut cols[i], ic, i18n::component_label(*c), &format!("{v:.0}"), level_name(v), col, Some(v));
             }
         });
         ui.add_space(14.0);
@@ -590,11 +591,11 @@ impl App {
             for (i, c) in Component::ALL.iter().enumerate() {
                 let ui = &mut cols[i];
                 theme::card(ui, |ui| {
-                    ui.label(theme::caps(c.label()));
+                    ui.label(theme::caps(i18n::component_label(c)));
                     ui.add_space(6.0);
                     for f in Factor::ALL.iter().filter(|f| f.component() == *c) {
                         let v = self.eff.get(*f);
-                        theme::metric_row(ui, f.label(), v, theme::rgb(level_color(v)));
+                        theme::metric_row(ui, i18n::factor_label(f), v, theme::rgb(level_color(v)));
                         if self.edit_mode {
                             let mut nv = v;
                             if ui.add(egui::Slider::new(&mut nv, 0.0..=100.0).show_value(false)).changed() && (nv - v).abs() > 0.01 {
@@ -628,7 +629,7 @@ impl App {
             ui.add_space(6.0);
             for (f, v) in self.eff.weakest().into_iter().take(6) {
                 ui.horizontal(|ui| {
-                    ui.add_sized(vec2(250.0, 20.0), egui::Label::new(theme::label_strong(f.label())));
+                    ui.add_sized(vec2(250.0, 20.0), egui::Label::new(theme::label_strong(i18n::factor_label(f))));
                     theme::pill(ui, &format!("{v:.0} · {}", level_name(v)), theme::rgb(level_color(v)));
                     ui.add(egui::Label::new(theme::dim(f.advice())).wrap());
                 });
@@ -645,7 +646,7 @@ impl App {
         let (mut view, mut write) = (false, false);
         theme::page_header(
             ui,
-            "Training",
+            i18n::display("Training"),
             t!(
                 "FM27 Trainer plant je training op je zwakste gebieden en houdt hem in FM's kalender vast.",
                 "FM27 Trainer plans your training on your weakest areas and keeps it in FM's calendar."
@@ -764,7 +765,7 @@ impl App {
             step_card(&mut cols[1], 2, icon::TARGET, t!("Plannen", "Plan"), |ui| {
                 ui.label(theme::dim(t!("Extra aandacht voor:", "Extra focus on:")));
                 for (f, v) in self.eff.weakest().into_iter().filter(|(f, _)| f.is_tactical_area()).take(3) {
-                    theme::pill(ui, &format!("{} · {v:.0}", f.label()), theme::rgb(level_color(v)));
+                    theme::pill(ui, &format!("{} · {v:.0}", i18n::factor_label(f)), theme::rgb(level_color(v)));
                 }
                 ui.add(egui::Label::new(theme::faint(t!(
                     "Het ritme rond wedstrijden volgt SI's presets; de focus schuift per week mee.",
@@ -2180,7 +2181,7 @@ impl App {
                     ui.label(theme::ic(icon::TRANSLATE).color(theme::ACCENT));
                     ui.label(t!("Taal", "Language"));
                     let mut lang = self.settings.lang;
-                    if theme::segmented(ui, &mut lang, &[(Lang::Nl, "Nederlands"), (Lang::En, "English")]) {
+                    if theme::segmented(ui, &mut lang, &[(Lang::Nl, "NL"), (Lang::En, "EN"), (Lang::Ru, "Русский")]) {
                         self.settings.lang = lang;
                         i18n::set(lang);
                         dirty = true;
@@ -2194,7 +2195,7 @@ impl App {
                 dirty |= ui.checkbox(&mut self.settings.capture_delay, t!("FM eerst naar voren halen bij uitlezen", "Bring FM to front before reading")).changed();
             });
             theme::card(&mut cols[1], |ui| {
-                ui.label(theme::h2("Planner"));
+                ui.label(theme::h2(i18n::display("Planner")));
                 ui.add_space(6.0);
                 ui.horizontal(|ui| {
                     ui.label(t!("Team Bonding onder Buy-In", "Team Bonding below Buy-In"));
