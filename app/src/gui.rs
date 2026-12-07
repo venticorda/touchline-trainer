@@ -591,11 +591,11 @@ impl App {
             for (i, c) in Component::ALL.iter().enumerate() {
                 let ui = &mut cols[i];
                 theme::card(ui, |ui| {
-                    ui.label(theme::caps(i18n::component_label(c)));
+                    ui.label(theme::caps(i18n::component_label(*c)));
                     ui.add_space(6.0);
                     for f in Factor::ALL.iter().filter(|f| f.component() == *c) {
                         let v = self.eff.get(*f);
-                        theme::metric_row(ui, i18n::factor_label(f), v, theme::rgb(level_color(v)));
+                        theme::metric_row(ui, i18n::factor_label(*f), v, theme::rgb(level_color(v)));
                         if self.edit_mode {
                             let mut nv = v;
                             if ui.add(egui::Slider::new(&mut nv, 0.0..=100.0).show_value(false)).changed() && (nv - v).abs() > 0.01 {
