@@ -1081,6 +1081,81 @@ fn gauge_score(fill: f32, hue: f32, has_color: bool) -> (f32, bool) {
     ((fill.clamp(lo, hi) * 100.0).clamp(0.0, 100.0), doubt)
 }
 
+/// Fit the eleven ticks around the neutral midpoint reference. At small UI
+/// scales the smoothed peak chain can lose ticks (especially near the marker).
+/// Use the unsmoothed central scanline, and accept a fit only when the regular
+/// tick pattern, centre reference and coloured marker agree.
+fn reference_bar(img: &RgbaImage, xs: u32, xe: u32, yc: f32, th: f32, marker: f32) -> Option<f32> {
+    let y0 = (yc - th * 0.22).max(0.0) as u32;
+    let y1 = ((yc + th * 0.22).ceil() as u32).min(img.height());
+    if y1 <= y0 || xe <= xs { return None; }
+    let mut profile = Vec::new();
+    let mut saturation = Vec::new();
+    for x in xs..xe {
+        let (mut v, mut s) = (0.0, 0.0);
+        for y in y0..y1 {
+            let (_, sat, val) = hsv(img.get_pixel(x, y));
+            v += val;
+            s += sat;
+        }
+        profile.push(v / (y1 - y0) as f32);
+        saturation.push(s / (y1 - y0) as f32);
+    }
+    let at = |x: f32| -> Option<f32> {
+        let x = x - xs as f32;
+        if x < 0.0 || x > (profile.len() - 1) as f32 { return None; }
+        let i = x.floor() as usize;
+        let j = (i + 1).min(profile.len() - 1);
+        let t = x - i as f32;
+        Some(profile[i] * (1.0 - t) + profile[j] * t)
+    };
+    let mut best: Option<(f32, u32)> = None;
+    // The white reference is the middle tick (50%). It may be obscured
+    // when the coloured marker itself occupies that position.
+    let mut refs: Vec<f32> = Vec::new();
+    let mut i = 0;
+    while i < profile.len() {
+        if profile[i] < 0.48 || saturation[i] > 0.18 {
+            i += 1; continue;
+        }
+        let lo = i;
+        while i < profile.len() && profile[i] >= 0.48 && saturation[i] <= 0.18 { i += 1; }
+        let mid = xs as f32 + (lo + i - 1) as f32 * 0.5;
+        if (i - lo) as f32 <= (th * 0.45).max(3.0) && (mid - marker).abs() <= th * 2.5 {
+            refs.push(mid);
+        }
+    }
+    refs.push(marker); // midpoint may be covered by the coloured tick
+    for centre in refs {
+        let max_pitch = (th * 0.5).clamp(3.5, 12.0);
+        for k in 20..=(max_pitch * 10.0).round() as u32 {
+            let pitch = k as f32 / 10.0;
+            let position = (marker - centre) / pitch + 5.0;
+            let idx = position.round();
+            if !(0.0..=10.0).contains(&idx) || (position - idx).abs() > 0.32 { continue; }
+            let mut contrast = 0.0;
+            let mut good = 0;
+            let mut complete = true;
+            for n in 0..11 {
+                let x = centre + (n as f32 - 5.0) * pitch;
+                let (Some(v), Some(left), Some(right)) = (at(x), at(x-pitch*0.5), at(x+pitch*0.5)) else {
+                    complete = false; break;
+                };
+                // Adjacent colour/reference pixels may merge with the trough.
+                // Those two positions are not needed to establish the lattice.
+                if n == idx as usize || n == 5 { continue; }
+                let diff = v - (left + right) * 0.5;
+                contrast += diff.clamp(-0.15, 0.15);
+                if diff > 0.025 && v > 0.22 { good += 1; }
+            }
+            if !complete || good < 7 { continue; }
+            let score = contrast + good as f32 * 0.10;
+            if best.is_none_or(|(s, _)| score > s) { best = Some((score, idx as u32)); }
+        }
+    }
+    best.map(|(_, idx)| idx as f32 * 10.0)
+}
+
 /// Balkmeter rechts van een onderdeel-titel: een rij streepjes (11 plekken) waarvan er één
 /// gekleurd is (de stand) en één wit (een referentie). De gekleurde streep vervangt een grijs
 /// streepje, dus de witte en gekleurde streep tellen mee voor de breedte van de balk.
@@ -1136,6 +1211,9 @@ fn read_bar(img: &RgbaImage, x_start: f32, x_limit: f32, yc: f32, th: f32) -> Op
     let narrow = (th * 0.6).max(3.0) as u32;
     let (ma, mb) = *runs.iter().find(|(a, b)| b - a < narrow)?;
     let m = (ma + mb) as f32 / 2.0;
+    if let Some(value) = reference_bar(img, xs, xe, yc, th, m) {
+        return Some(value);
+    }
     // licht gladstrijken, dan de plaatselijke maxima die duidelijk boven hun omgeving uitsteken
     let n = prof.len();
     let smooth: Vec<f32> = (0..n).map(|i| (prof[i.saturating_sub(1)] + prof[i] + prof[(i + 1).min(n - 1)]) / 3.0).collect();
@@ -1494,15 +1572,17 @@ pub fn analyze_screen() -> Result<(Analysis, RgbaImage)> {
     let _ = img.save(dir.join("last-capture.png"));
     let (a, lines) = analyze_image(&img)?;
     // wat de uitlezing zag, om mee te sturen bij een melding
-    let _ = std::fs::write(dir.join("last-analysis.txt"), report(&a, &lines));
+    let report = report(&a, &lines);
+    let _ = std::fs::write(dir.join("last-capture-analysis.txt"), &report);
     if a.gauges.len() >= 4 {
-        // de laatste opname waarop echt een Breakdown stond, blijft bewaard
+        // Keep the diagnostic report paired with the last actual Breakdown.
         let _ = img.save(dir.join("last-breakdown.png"));
+        let _ = std::fs::write(dir.join("last-analysis.txt"), &report);
     }
     if a.gauges.len() < 4 {
         let send = crate::t!(
-            "Lukt het niet? Stuur last-capture.png en last-analysis.txt uit de app-map (Instellingen → Open app-map) mee met je melding.",
-            "Still not working? Attach last-capture.png and last-analysis.txt from the app folder (Settings → Open app folder) to your report."
+            "Lukt het niet? Stuur last-capture.png en last-capture-analysis.txt uit de app-map mee met je melding.",
+            "Still not working? Attach last-capture.png and last-capture-analysis.txt from the app folder to your report."
         );
         if lines.len() < 5 {
             // geen tekst: de opname is leeg of zwart (FM op volledig scherm, of geminimaliseerd)
@@ -1693,6 +1773,26 @@ mod tests {
         assert!(wrong.is_empty(), "verkeerd gelezen:
 {}", wrong.join("
 "));
+    }
+
+    #[test]
+    fn compact_eleven_tick_reference() {
+        for pitch in [3_u32, 4, 5] {
+            for index in 0..11_u32 {
+                let mut img = RgbaImage::from_pixel(130, 40, Rgba([28, 29, 38, 255]));
+                let start = 25;
+                for n in 0..11 {
+                    let col = if n == index { Rgba([216, 236, 70, 255]) }
+                        else if n == 5 { Rgba([150, 150, 158, 255]) }
+                        else { Rgba([85, 87, 94, 255]) };
+                    for x in start + n*pitch..start + n*pitch + 2 {
+                        for y in 14..26 { img.put_pixel(x, y, col); }
+                    }
+                }
+                let marker = (start + index*pitch) as f32 + 0.5;
+                assert_eq!(reference_bar(&img, 4, 120, 20.0, pitch as f32 * 4.0, marker), Some(index as f32 * 10.0), "pitch {pitch} index {index}");
+            }
+        }
     }
 
     #[test]

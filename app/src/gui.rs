@@ -305,6 +305,13 @@ impl App {
                 }
                 Ok((a, _)) if auto && same_values(&self.eff, &a.to_effectiveness("")) => {
                     self.auto_note = if i18n::is_ru() { format!("Без изменений ({})", chrono::Local::now().format("%H:%M:%S")) } else { t!(format!("geen verandering ({})", chrono::Local::now().format("%H:%M:%S")), format!("no change ({})", chrono::Local::now().format("%H:%M:%S")) };
+                    // A fresh successful reading is fresh even when the values did not change.
+                    if let Ok(v) = agent::request(json!({"cmd": "game_date"})) {
+                        if let (Some(y), Some(d)) = (v.get("year").and_then(|x| x.as_i64()), v.get("doy").and_then(|x| x.as_u64())) {
+                            self.eff.game_date = NaiveDate::from_yo_opt(y as i32, d as u32);
+                        }
+                    }
+                    let _ = crate::save_effectiveness(&self.eff);
                 }
                 Err(_) if auto => {
                     self.auto_note = t!("wacht op de Breakdown in FM", "waiting for the Breakdown in FM").to_string();

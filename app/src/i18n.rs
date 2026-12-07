@@ -192,6 +192,8 @@ pub fn display(en: &'static str) -> &'static str {
         "Players expect the style of your manager profile. The further your tactic strays from it, the lower this is." => "Игроки ожидают стиль, соответствующий профилю тренера. Отклонение снижает показатель.",
         "Have your analysts/scouts report on the next opponent, and hire good analysts." => "Поручите аналитикам и скаутам подготовить отчёт о сопернике.",
         "Grows by scouting the opponent and their players. Scout unknown (European) opponents in advance." => "Изучайте соперника и его игроков заранее.",
+        "Still not working? Attach last-capture.png and last-capture-analysis.txt from the app folder to your report." => "Если экран не распознан, приложите last-capture.png и last-capture-analysis.txt из папки приложения.",
+        "Open app folder (last screenshot and reading)" => "Открыть папку приложения (снимки и диагностика)",
         _ => en,
     }
 }
