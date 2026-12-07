@@ -34,20 +34,24 @@ pub struct Outcome {
 }
 
 fn fm_date(v: &Value) -> Option<NaiveDate> {
-    NaiveDate::from_yo_opt(v.get("year")?.as_i64()? as i32, v.get("doy")?.as_u64()? as u32)
+    NaiveDate::from_yo_opt(i32::try_from(v.get("year")?.as_i64()?).ok()?, u32::try_from(v.get("doy")?.as_u64()?).ok()?)
 }
 
-fn codes(v: &Value) -> Vec<[u16; 3]> {
-    v.as_array()
-        .map(|a| {
-            a.iter()
-                .map(|d| {
-                    let x = |i: usize| d.get(i).and_then(|c| c.as_u64()).unwrap_or(0) as u16;
-                    [x(0), x(1), x(2)]
-                })
-                .collect()
-        })
-        .unwrap_or_default()
+// Reject malformed calendars before any writes. Zero is a valid tactical session,
+// not a placeholder for absent or invalid values.
+fn codes(v: &Value) -> Option<Vec<[u16; 3]>> {
+    let days = v.as_array()?;
+    if days.len() != 7 {
+        return None;
+    }
+    days.iter().map(|d| {
+        let slots = d.as_array()?;
+        if slots.len() != 3 {
+            return None;
+        }
+        let x = |i: usize| u16::try_from(slots.get(i)?.as_u64()?).ok();
+        Some([x(0)?, x(1)?, x(2)?])
+    }).collect()
 }
 
 /// Naam van het schema van een week: het record begint met een pointer naar een FM-string.
@@ -82,6 +86,12 @@ fn is_match_or_travel(d: &[u16; 3]) -> bool {
     d.iter().any(|c| *c == 500 || *c == 402)
 }
 
+// Only overwrite future days whose three session codes are recognised.
+fn editable_day(date: NaiveDate, today: NaiveDate, day: &[u16; 3]) -> bool {
+    date > today && !is_match_or_travel(day)
+        && day.iter().all(|c| model::session_by_code(*c).is_some())
+}
+
 fn kind_for(start: NaiveDate) -> WeekKind {
     let mid = start + Duration::days(3);
     match (mid.month(), mid.day()) {
@@ -107,9 +117,9 @@ pub fn run(eff: &Effectiveness, settings: &PlannerSettings, write: bool, skip: &
         .as_array()
         .context("weeks")?
         .iter()
-        .filter_map(|w| Some((fm_date(&w["start"])?, codes(&w["days"]), w["addr"].as_str().unwrap_or("").to_string())))
-        .filter(|(_, d, _)| d.len() == 7)
-        .collect();
+        .map(|w| Some((fm_date(&w["start"])?, codes(&w["days"])?, w["addr"].as_str()?.to_string())))
+        .collect::<Option<Vec<_>>>()
+        .context("invalid training calendar; no changes made")?;
 
     let mut out = Outcome { today: Some(today), ..Default::default() };
     let mut proj = eff.clone();
@@ -141,25 +151,12 @@ pub fn run(eff: &Effectiveness, settings: &PlannerSettings, write: bool, skip: &
         let next_mon = weeks.get(i + 1).is_some_and(|w| w.1[0].contains(&500));
         let cw = CalendarWeek { start: *start, kind: kind_for(*start), matches, note: String::new() };
         let plan = planner::plan_week(&cw, prev_sun, next_mon, &proj, settings, i as u32 + 1);
-        // geschatte vooruitgang: de volgende week mikt op wat dan het zwakst is
-        for f in crate::model::Factor::TACTICAL_AREAS {
-            let n = plan.targets.iter().find(|(x, _)| *x == f).map(|(_, n)| *n).unwrap_or(0);
-            let mut v = proj.get(f);
-            for _ in 0..n {
-                v += settings.gain_per_session * (1.0 - v / 105.0).max(0.0);
-            }
-            if n == 0 {
-                v -= settings.decay_per_week;
-            }
-            proj.set(f, v);
-        }
-
         let mut planned = cur.clone();
         let mut editable = [false; 7];
         for d in 0..7 {
             let date = *start + Duration::days(d as i64);
             // een code die de app niet kent (leeg vak, nieuw soort dag) laat de module ook ongemoeid
-            editable[d] = date > today && !is_match_or_travel(&cur[d]) && cur[d].iter().all(|c| *c <= 600);
+            editable[d] = editable_day(date, today, &cur[d]);
             if !editable[d] {
                 continue;
             }
@@ -181,6 +178,26 @@ pub fn run(eff: &Effectiveness, settings: &PlannerSettings, write: bool, skip: &
             let r = agent::request(req).with_context(|| format!("week van {start} schrijven"))?;
             written = r.get("days").and_then(|v| v.as_u64()).unwrap_or(0) as usize;
             out.written_days += written;
+        }
+        // Project only future sessions in the merged calendar. Past days and
+        // sessions replaced by match/travel/protected days must not be counted.
+        // For skipped weeks, use the existing calendar instead of the proposal.
+        let schedule = if skip.contains(start) { cur } else { &planned };
+        let future: Vec<_> = schedule.iter().enumerate()
+            .filter(|(d, _)| *start + Duration::days(*d as i64) > today)
+            .map(|(_, day)| day)
+            .collect();
+        for f in crate::model::Factor::TACTICAL_AREAS {
+            let code = model::session_code(f.label());
+            let n = future.iter().flat_map(|day| day.iter()).filter(|c| Some(**c) == code).count();
+            let mut v = proj.get(f);
+            for _ in 0..n {
+                v += settings.gain_per_session * (1.0 - v / 105.0).max(0.0);
+            }
+            if n == 0 {
+                v -= settings.decay_per_week * future.len() as f32 / 7.0;
+            }
+            proj.set(f, v);
         }
         out.weeks.push(WeekPreview {
             start: *start,
@@ -236,4 +253,33 @@ pub fn short(code: u16) -> &'static str {
 
 pub fn long(code: u16) -> String {
     model::session_by_code(code).map(str::to_string).unwrap_or_else(|| format!("code {code}"))
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn rejects_incomplete_and_invalid_calendar() {
+        let valid = json!(vec![[0, 300, 301]; 7]);
+        assert_eq!(codes(&valid).unwrap()[0], [0, 300, 301]);
+        assert!(codes(&json!(vec![[0, 300, 301]; 6])).is_none());
+        for invalid in [json!([0, 300]), json!([0, null, 301]), json!([0, -1, 301]), json!([0, 65536, 301]), json!([0, 300, 301, 302])] {
+            let mut days = valid.clone();
+            days[2] = invalid;
+            assert!(codes(&days).is_none());
+        }
+    }
+
+    #[test]
+    fn protects_non_editable_days() {
+        let today = NaiveDate::from_ymd_opt(2029, 12, 26).unwrap();
+        let tomorrow = today + Duration::days(1);
+        assert!(editable_day(tomorrow, today, &[0, 200, 300]));
+        assert!(!editable_day(today, today, &[0, 200, 300]));
+        assert!(!editable_day(today - Duration::days(1), today, &[0, 200, 300]));
+        for protected in [500, 402, 99, 600, 65535] {
+            assert!(!editable_day(tomorrow, today, &[0, protected, 300]));
+        }
+    }
 }

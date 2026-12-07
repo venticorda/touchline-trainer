@@ -54,7 +54,7 @@ struct Settings {
     lang: Lang,
     rate: f32,
     capture_delay: bool,
-    #[serde(default = "yes")]
+    #[serde(default)]
     auto_training: bool,
     /// Aanpassen in FM toestaan op een build die nog niet live getest is.
     #[serde(default)]
@@ -79,12 +79,8 @@ struct Settings {
 
 impl Default for Settings {
     fn default() -> Self {
-        Settings { lang: i18n::detect(), rate: 1.17, capture_delay: true, auto_training: true, allow_untested: false, keep_understanding: false, auto_read: false, auto_read_secs: 10, manager_club: None, training_team: None, planner: PlannerSettings::default() }
+        Settings { lang: i18n::detect(), rate: 1.17, capture_delay: true, auto_training: false, allow_untested: false, keep_understanding: false, auto_read: false, auto_read_secs: 10, manager_club: None, training_team: None, planner: PlannerSettings::default() }
     }
-}
-
-fn yes() -> bool {
-    true
 }
 
 fn ten() -> u32 {
