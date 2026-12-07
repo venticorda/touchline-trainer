@@ -304,7 +304,7 @@ impl App {
                     self.auto_note = t!("Onzekere uitlezing; vorige waarden behouden", "Uncertain reading; previous values kept").to_string();
                 }
                 Ok((a, _)) if auto && same_values(&self.eff, &a.to_effectiveness("")) => {
-                    self.auto_note = if i18n::is_ru() { format!("Без изменений ({})", chrono::Local::now().format("%H:%M:%S")) } else { t!(format!("geen verandering ({})", chrono::Local::now().format("%H:%M:%S")), format!("no change ({})", chrono::Local::now().format("%H:%M:%S")) };
+                    self.auto_note = if i18n::is_ru() { format!("Без изменений ({})", chrono::Local::now().format("%H:%M:%S")) } else { t!(format!("geen verandering ({})", chrono::Local::now().format("%H:%M:%S")), format!("no change ({})", chrono::Local::now().format("%H:%M:%S"))) };
                     // A fresh successful reading is fresh even when the values did not change.
                     if let Ok(v) = agent::request(json!({"cmd": "game_date"})) {
                         if let (Some(y), Some(d)) = (v.get("year").and_then(|x| x.as_i64()), v.get("doy").and_then(|x| x.as_u64())) {
@@ -318,7 +318,7 @@ impl App {
                 }
                 Ok((a, src)) => {
                     if auto {
-                        self.auto_note = if i18n::is_ru() { format!("Обновлено ({})", chrono::Local::now().format("%H:%M:%S")) } else { t!(format!("bijgewerkt ({})", chrono::Local::now().format("%H:%M:%S")), format!("updated ({})", chrono::Local::now().format("%H:%M:%S")) };
+                        self.auto_note = if i18n::is_ru() { format!("Обновлено ({})", chrono::Local::now().format("%H:%M:%S")) } else { t!(format!("bijgewerkt ({})", chrono::Local::now().format("%H:%M:%S")), format!("updated ({})", chrono::Local::now().format("%H:%M:%S"))) };
                     }
                     let src_is_screen = src == t!("FM27-scherm", "FM27 screen");
                     let when = chrono::Local::now().format("%d-%m %H:%M");
