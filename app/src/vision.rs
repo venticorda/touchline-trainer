@@ -1127,6 +1127,7 @@ fn reference_bar(img: &RgbaImage, xs: u32, xe: u32, yc: f32, th: f32, marker: f3
     }
     refs.push(marker); // midpoint may be covered by the coloured tick
     for centre in refs {
+        if (centre - marker).abs() <= 0.5 && best.is_some() { break; }
         let max_pitch = (th * 0.5).clamp(3.5, 12.0);
         for k in 20..=(max_pitch * 10.0).round() as u32 {
             let pitch = k as f32 / 10.0;
