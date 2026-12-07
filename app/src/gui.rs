@@ -49,10 +49,30 @@ pub fn run() -> Result<()> {
 
 // ------------------------------------------------------------------------ instellingen
 
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
+enum Currency {
+    Gbp,
+    Eur,
+    #[default]
+    Usd,
+}
+
+impl Currency {
+    fn symbol(self) -> &'static str {
+        match self { Self::Gbp => "£", Self::Eur => "€", Self::Usd => "$" }
+    }
+}
+
+fn default_usd_rate() -> f32 { 1.30 }
+
 #[derive(Clone, Serialize, Deserialize)]
 struct Settings {
     lang: Lang,
-    rate: f32,
+    rate: f32, // legacy EUR per GBP
+    #[serde(default)]
+    currency: Currency,
+    #[serde(default = "default_usd_rate")]
+    usd_rate: f32,
     capture_delay: bool,
     #[serde(default)]
     auto_training: bool,
@@ -79,7 +99,18 @@ struct Settings {
 
 impl Default for Settings {
     fn default() -> Self {
-        Settings { lang: i18n::detect(), rate: 1.17, capture_delay: true, auto_training: false, allow_untested: false, keep_understanding: false, auto_read: false, auto_read_secs: 10, manager_club: None, training_team: None, planner: PlannerSettings::default() }
+        Settings { lang: i18n::detect(), rate: 1.17, currency: Currency::default(), usd_rate: default_usd_rate(), capture_delay: true, auto_training: false, allow_untested: false, keep_understanding: false, auto_read: false, auto_read_secs: 10, manager_club: None, training_team: None, planner: PlannerSettings::default() }
+    }
+}
+
+impl Settings {
+    fn currency_rate(&self) -> f64 {
+        let rate = match self.currency {
+            Currency::Gbp => 1.0,
+            Currency::Eur => self.rate,
+            Currency::Usd => self.usd_rate,
+        };
+        if rate.is_finite() && rate > 0.0 { rate as f64 } else { 1.0 }
     }
 }
 
@@ -931,10 +962,10 @@ impl App {
         let mut tab = self.plan_tab;
         theme::page_header(
             ui,
-            "Planning",
+            i18n::display("Planning"),
             t!("Week- en seizoensplan als overzicht en export (werkt ook zonder module).", "Weekly and season plan as overview and export (works without the module)."),
             |ui| {
-                theme::segmented(ui, &mut tab, &[(PlanTab::Week, "Week"), (PlanTab::Season, t!("Seizoen", "Season"))]);
+                theme::segmented(ui, &mut tab, &[(PlanTab::Week, i18n::display("Week")), (PlanTab::Season, t!("Seizoen", "Season"))]);
             },
         );
         self.plan_tab = tab;
@@ -985,7 +1016,7 @@ impl App {
             theme::card(ui, |ui| {
                 ui.horizontal(|ui| {
                     ui.label(theme::h2(&p.schedule_name));
-                    theme::pill(ui, &format!("Focus: {}", p.focus), theme::ACCENT);
+                    theme::pill(ui, &format!("{}: {}", i18n::display("Focus"), i18n::display(p.focus)), theme::ACCENT);
                 });
                 ui.add_space(8.0);
                 plan_grid(ui, p);
@@ -1005,7 +1036,7 @@ impl App {
     fn planning_season(&mut self, ui: &mut Ui) {
         theme::card(ui, |ui| {
             ui.horizontal_wrapped(|ui| {
-                ui.label("Start");
+                ui.label(i18n::display("Start"));
                 ui.add(egui::TextEdit::singleline(&mut self.year_start).desired_width(96.0));
                 ui.label(t!("Competitie op", "League on"));
                 weekday_combo(ui, "league", &mut self.cal_opts.league_day);
@@ -1068,7 +1099,7 @@ impl App {
                     ui.horizontal(|ui| {
                         ui.spacing_mut().item_spacing.x = 3.0;
                         for d in 0..7 {
-                            if ui.toggle_value(&mut week.matches[d], &i18n::weekday_short(d)[..1]).changed() {
+                            if ui.toggle_value(&mut week.matches[d], i18n::weekday_short(d)).changed() {
                                 edited = true;
                             }
                         }
@@ -1077,7 +1108,7 @@ impl App {
                         }
                     });
                     if let Some(p) = self.year.get(wi) {
-                        theme::pill(ui, p.focus, theme::ACCENT);
+                        theme::pill(ui, i18n::display(p.focus), theme::ACCENT);
                         let t: Vec<String> = p.targets.iter().map(|(f, n)| format!("{}×{}", planner::short(*f), n)).collect();
                         ui.label(theme::faint(t.join("  ")));
                     } else {
@@ -1098,7 +1129,7 @@ impl App {
         match res {
             Ok(p) => {
                 open_path(&p);
-                self.set_status(t!(format!("Opgeslagen: {}", p.display()), format!("Saved: {}", p.display())), false);
+                self.set_status(if i18n::is_ru() { format!("Сохранено: {}", p.display()) } else { t!(format!("Opgeslagen: {}", p.display()), format!("Saved: {}", p.display())) }, false);
             }
             Err(e) => self.set_status(format!("{e:#}"), true),
         }
@@ -1142,23 +1173,23 @@ impl App {
         }
         let Some(c) = self.live.club.clone() else { return };
         let g = |k: &str| c.get(k).and_then(|v| v.as_i64()).unwrap_or(0);
-        let rate = self.settings.rate;
-        let eur = |v: i64| format!("€ {}", money((v as f32 * rate) as i64));
-        let gbp = |v: i64| format!("£ {}", money(v));
+        let rate = self.settings.currency_rate();
+        let symbol = self.settings.currency.symbol();
+        let eur = |v: i64| format!("{symbol} {}", money((v as f64 * rate).round() as i64));
         ui.columns(3, |cols| {
-            theme::stat_tile(&mut cols[0], icon::COINS, t!("Saldo", "Balance"), &eur(g("balance")), &gbp(g("balance")), theme::INFO, None);
-            theme::stat_tile(&mut cols[1], icon::BANK, t!("Transferbudget", "Transfer budget"), &eur(g("transfer_budget")), &gbp(g("transfer_budget")), theme::ACCENT, None);
-            theme::stat_tile(&mut cols[2], icon::USERS_THREE, t!("Loonbudget p/w", "Wage budget p/w"), &eur(g("wage_budget")), &gbp(g("wage_budget")), theme::SUCCESS, None);
+            theme::stat_tile(&mut cols[0], icon::COINS, t!("Saldo", "Balance"), &eur(g("balance")), "", theme::INFO, None);
+            theme::stat_tile(&mut cols[1], icon::BANK, t!("Transferbudget", "Transfer budget"), &eur(g("transfer_budget")), "", theme::ACCENT, None);
+            theme::stat_tile(&mut cols[2], icon::USERS_THREE, t!("Loonbudget p/w", "Wage budget p/w"), &eur(g("wage_budget")), "", theme::SUCCESS, None);
         });
         ui.add_space(14.0);
         ui.columns(2, |cols| {
             theme::card(&mut cols[0], |ui| {
                 ui.label(theme::h2(t!("Transferbudget", "Transfer budget")));
-                ui.label(theme::faint(t!("Bedrag in miljoen euro", "Amount in million euro")));
+                ui.label(theme::faint(t!("Bedrag in miljoenen", "Amount in millions")));
                 ui.add_space(6.0);
                 ui.horizontal(|ui| {
                     ui.add(egui::TextEdit::singleline(&mut self.live.transfer_input).hint_text("50").desired_width(90.0));
-                    ui.label(t!("mln €", "M €"));
+                    ui.label(format!("{} {symbol}", t!("mln", "M")));
                     if theme::primary_button(ui, icon::CHECK_CIRCLE, t!("Zet", "Set"), !busy).clicked() {
                         if let Ok(m) = self.live.transfer_input.replace(',', ".").trim().parse::<f64>() {
                             action = Some((t!("transferbudget", "transfer budget").into(), json!({"cmd": "set_finances", "transfer_budget": (m * 1e6 / rate as f64) as i64})));
@@ -1168,7 +1199,7 @@ impl App {
                 ui.add_space(4.0);
                 ui.horizontal(|ui| {
                     for add in [10, 25, 50, 100] {
-                        if theme::small_button(ui, &format!("+€{add}M"), !busy).clicked() {
+                        if theme::small_button(ui, &format!("+{symbol}{add}M"), !busy).clicked() {
                             let v = g("transfer_budget") + (add as f64 * 1e6 / rate as f64) as i64;
                             action = Some((t!("transferbudget", "transfer budget").into(), json!({"cmd": "set_finances", "transfer_budget": v})));
                         }
@@ -1177,11 +1208,11 @@ impl App {
             });
             theme::card(&mut cols[1], |ui| {
                 ui.label(theme::h2(t!("Loonbudget", "Wage budget")));
-                ui.label(theme::faint(t!("Bedrag in duizend euro per week", "Amount in thousand euro per week")));
+                ui.label(theme::faint(t!("Bedrag in duizenden per week", "Amount in thousands per week")));
                 ui.add_space(6.0);
                 ui.horizontal(|ui| {
                     ui.add(egui::TextEdit::singleline(&mut self.live.wage_input).hint_text("900").desired_width(90.0));
-                    ui.label("k € p/w");
+                    ui.label(format!("{} {symbol} {}", t!("k", "k"), t!("p/w", "p/w")));
                     if theme::primary_button(ui, icon::CHECK_CIRCLE, t!("Zet", "Set"), !busy).clicked() {
                         if let Ok(k) = self.live.wage_input.replace(',', ".").trim().parse::<f64>() {
                             action = Some((t!("loonbudget", "wage budget").into(), json!({"cmd": "set_finances", "wage_budget": (k * 1e3 / rate as f64) as i64})));
@@ -1191,7 +1222,7 @@ impl App {
                 ui.add_space(4.0);
                 ui.horizontal(|ui| {
                     for add in [50, 100, 250] {
-                        if theme::small_button(ui, &format!("+€{add}k"), !busy).clicked() {
+                        if theme::small_button(ui, &format!("+{symbol}{add}k"), !busy).clicked() {
                             let v = g("wage_budget") + (add as f64 * 1e3 / rate as f64) as i64;
                             action = Some((t!("loonbudget", "wage budget").into(), json!({"cmd": "set_finances", "wage_budget": v})));
                         }
@@ -1200,10 +1231,11 @@ impl App {
             });
         });
         ui.add_space(8.0);
-        ui.label(theme::faint(t!(
-            format!("FM rekent intern in ponden; euro's zijn omgerekend met koers {rate:.2} (aan te passen bij Instellingen)."),
-            format!("FM stores pounds internally; euros use rate {rate:.2} (change it in Settings).")
-        )));
+        ui.label(theme::faint(if i18n::is_ru() {
+            format!("FM хранит суммы в фунтах. Курс: £1 = {symbol}{rate:.4}. Настраивается вручную.")
+        } else {
+            format!("FM stores GBP internally. £1 = {symbol}{rate:.4}. Set the rate in Settings.")
+        }));
         ui.add_space(12.0);
         // de vlaggen van FM's in-game editor op je manager: registratie en rugnummers altijd
         let hf = self.live.human_flags.clone();
@@ -1429,7 +1461,7 @@ impl App {
         self.live.sell.buy = false;
         self.live.sell.plan = None;
         self.live.sell.status.clear();
-        self.live.sell.fee_input = format!("{:.1}", value as f64 * self.settings.rate as f64 / 1e6);
+        self.live.sell.fee_input = format!("{:.1}", value as f64 * self.settings.currency_rate() / 1e6);
         self.page = Page::Sell;
     }
 
@@ -1715,12 +1747,13 @@ impl App {
     fn page_sell(&mut self, ui: &mut Ui, ctx: &egui::Context) {
         let busy = self.live.busy() || self.live.sell_busy();
         let connected = self.live.connected;
-        let rate = self.settings.rate as f64;
+        let rate = self.settings.currency_rate();
+        let symbol = self.settings.currency.symbol();
         let mut undo = false;
         let buying = self.live.sell.buy;
         theme::page_header(
             ui,
-            "Transfers",
+            i18n::display("Transfers"),
             if buying {
                 t!(
                     "Haal een speler van een andere club direct naar je eerste elftal. Jij betaalt de transfersom.",
@@ -1764,7 +1797,7 @@ impl App {
             return;
         }
 
-        let eur = |pounds: i64| format!("€ {}", money((pounds as f64 * rate) as i64));
+        let eur = |pounds: i64| format!("{symbol} {}", money((pounds as f64 * rate).round() as i64));
         let squad = self.live.squad.clone();
         let chosen = self.live.sell.player.and_then(|uid| squad.iter().find(|p| p.get("uid").and_then(|v| v.as_u64()) == Some(uid as u64)).cloned());
         let mut pick: Option<u32> = None;
@@ -1854,7 +1887,7 @@ impl App {
                 let value = chosen.as_ref().and_then(|p| p.get("value")).and_then(|v| v.as_i64()).unwrap_or(0);
                 ui.horizontal(|ui| {
                     ui.add(egui::TextEdit::singleline(&mut self.live.sell.fee_input).hint_text("10").desired_width(90.0));
-                    ui.label(t!("mln €", "M €"));
+                    ui.label(format!("{} {symbol}", t!("mln", "M")));
                     for (label, f) in [(t!("waarde", "value"), 1.0), ("×1.5", 1.5), ("×2", 2.0), ("×3", 3.0)] {
                         if theme::small_button(ui, label, value > 0).clicked() {
                             self.live.sell.fee_input = format!("{:.1}", value as f64 * f * rate / 1e6);
@@ -1865,7 +1898,7 @@ impl App {
                 ui.horizontal(|ui| {
                     ui.label(t!("Nieuw salaris", "New wage"));
                     ui.add(egui::TextEdit::singleline(&mut self.live.sell.wage_input).hint_text(t!("blijft", "unchanged")).desired_width(90.0));
-                    ui.label("k € p/w");
+                    ui.label(format!("{} {symbol} {}", t!("k", "k"), t!("p/w", "p/w")));
                 });
                 let fee = self.live.sell.fee_input.replace(',', ".").trim().parse::<f64>().ok().map(|m| (m * 1e6 / rate).round() as i64);
                 let wage = self.live.sell.wage_input.replace(',', ".").trim().parse::<f64>().ok().map(|k| (k * 1e3 / rate).round() as i64);
@@ -1965,8 +1998,9 @@ impl App {
     /// Kopen: een speler van een andere club naar je eerste elftal halen.
     fn page_buy(&mut self, ui: &mut Ui, ctx: &egui::Context) {
         let busy = self.live.busy() || self.live.sell_busy();
-        let rate = self.settings.rate as f64;
-        let eur = |pounds: i64| format!("€ {}", money((pounds as f64 * rate) as i64));
+        let rate = self.settings.currency_rate();
+        let symbol = self.settings.currency.symbol();
+        let eur = |pounds: i64| format!("{symbol} {}", money((pounds as f64 * rate).round() as i64));
         let club = self.live.sell.club.clone();
         let squad = self.live.sell.buy_squad.clone();
         let chosen = self.live.sell.buy_player.and_then(|uid| squad.iter().find(|p| p.get("uid").and_then(|v| v.as_u64()) == Some(uid as u64)).cloned());
@@ -2067,7 +2101,7 @@ impl App {
                 let value = chosen.as_ref().and_then(|p| p.get("value")).and_then(|v| v.as_i64()).unwrap_or(0);
                 ui.horizontal(|ui| {
                     ui.add(egui::TextEdit::singleline(&mut self.live.sell.fee_input).hint_text("10").desired_width(90.0));
-                    ui.label(t!("mln €", "M €"));
+                    ui.label(format!("{} {symbol}", t!("mln", "M")));
                     for (label, f) in [(t!("waarde", "value"), 1.0), ("×0.5", 0.5), ("×1.5", 1.5), ("0", 0.0)] {
                         if theme::small_button(ui, label, value > 0).clicked() {
                             self.live.sell.fee_input = format!("{:.1}", value as f64 * f * rate / 1e6);
@@ -2078,7 +2112,7 @@ impl App {
                 ui.horizontal(|ui| {
                     ui.label(t!("Salaris bij jou", "Wage with you"));
                     ui.add(egui::TextEdit::singleline(&mut self.live.sell.wage_input).hint_text(t!("blijft", "unchanged")).desired_width(90.0));
-                    ui.label("k € p/w");
+                    ui.label(format!("{} {symbol} {}", t!("k", "k"), t!("p/w", "p/w")));
                 });
                 let fee = self.live.sell.fee_input.replace(',', ".").trim().parse::<f64>().ok().map(|m| (m * 1e6 / rate).round() as i64);
                 let wage = self.live.sell.wage_input.replace(',', ".").trim().parse::<f64>().ok().map(|k| (k * 1e3 / rate).round() as i64);
@@ -2198,9 +2232,25 @@ impl App {
                 });
                 ui.horizontal(|ui| {
                     ui.label(theme::ic(icon::COINS).color(theme::ACCENT));
-                    ui.label(t!("Koers € per £", "Rate € per £"));
-                    dirty |= ui.add(egui::DragValue::new(&mut self.settings.rate).range(0.5..=2.0).speed(0.01).fixed_decimals(2)).changed();
+                    ui.label(t!("Valuta", "Currency"));
+                    let mut currency = self.settings.currency;
+                    let mut changed = theme::segmented(ui, &mut currency, &[(Currency::Usd, "USD"), (Currency::Eur, "EUR"), (Currency::Gbp, "GBP")]);
+                    self.settings.currency = currency;
+                    if currency != Currency::Gbp {
+                        ui.label(format!("£1 = {}", currency.symbol()));
+                        let rate = if currency == Currency::Usd { &mut self.settings.usd_rate } else { &mut self.settings.rate };
+                        changed |= ui.add(egui::DragValue::new(rate).range(0.01..=100.0).speed(0.001).fixed_decimals(4)).changed();
+                    }
+                    if changed {
+                        self.live.transfer_input.clear();
+                        self.live.wage_input.clear();
+                        self.live.sell.fee_input.clear();
+                        self.live.sell.wage_input.clear();
+                        self.live.sell.plan = None;
+                        dirty = true;
+                    }
                 });
+                ui.label(theme::faint(t!("Handmatige koers: stem af op FM; geen live wisselkoers.", "Manual rate: match it to FM; not a live exchange rate.")));
                 dirty |= ui.checkbox(&mut self.settings.capture_delay, t!("FM eerst naar voren halen bij uitlezen", "Bring FM to front before reading")).changed();
             });
             theme::card(&mut cols[1], |ui| {
@@ -2438,6 +2488,7 @@ fn morale_label(m: u64) -> &'static str {
 
 /// Korte, leesbare sessienaam voor in chips.
 fn chip_name(name: &str) -> String {
+    if i18n::is_ru() { return i18n::display(name).to_string(); }
     name.replace("Out Of Possession", "OOP")
         .replace("In Possession", "IP")
         .replace("Defensive", "Def.")
@@ -2452,7 +2503,7 @@ fn chip_name(name: &str) -> String {
 fn chip(ui: &mut Ui, name: &str, highlight: bool, faded: bool) {
     let col = if name == "Match" { theme::DANGER } else { theme::rgb(category_of(name).color()) };
     let col = if faded { theme::tint(col, 0.45) } else { col };
-    theme::session_chip(ui, &chip_name(name), col, highlight).on_hover_text(name);
+    theme::session_chip(ui, &chip_name(name), col, highlight).on_hover_text(i18n::display(name));
 }
 
 fn step_card(ui: &mut Ui, n: u8, icon_s: &str, title: &str, body: impl FnOnce(&mut Ui)) {
@@ -2482,7 +2533,7 @@ fn week_card(ui: &mut Ui, w: &live_training::WeekPreview, today: Option<NaiveDat
                 return;
             }
             theme::pill(ui, &t!(format!("{} wedstrijd(en)", w.matches), format!("{} match(es)", w.matches)), theme::DANGER);
-            theme::pill(ui, &w.focus, theme::ACCENT);
+            theme::pill(ui, i18n::display(&w.focus), theme::ACCENT);
             let pending = (0..7).filter(|d| w.current[*d] != w.planned[*d]).count();
             if w.written > 0 {
                 theme::pill(ui, &t!(format!("{} dagen teruggezet", w.written), format!("{} days restored", w.written)), theme::SUCCESS);
@@ -2527,7 +2578,7 @@ fn plan_grid(ui: &mut Ui, p: &WeekPlan) {
         for (i, d) in p.days.iter().enumerate() {
             let ui = &mut cols[i];
             ui.label(theme::caps(i18n::weekday_short(i)));
-            ui.label(theme::faint(format!("{} · {}", i18n::date_short(d.date), d.role.label())));
+            ui.label(theme::faint(format!("{}\n{}", i18n::date_short(d.date), d.role.label())));
             for s in &d.slots {
                 chip(ui, s, false, false);
             }
@@ -2541,7 +2592,7 @@ fn legend(ui: &mut Ui) {
         ui.label(theme::faint(t!("Omlijnd = door FM27 Trainer gezet · doorgestreept = wat FM wilde ·", "Outlined = set by FM27 Trainer · struck through = what FM wanted ·")));
         for c in [TacticalUnderstanding, MatchPreparation, FootballingDevelopment, PhysicalRecovery, ExtraCurricular, Fixed] {
             theme::status_dot(ui, theme::rgb(c.color()));
-            ui.label(theme::faint(c.label()));
+            ui.label(theme::faint(i18n::display(c.label())));
             ui.add_space(8.0);
         }
     });

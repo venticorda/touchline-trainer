@@ -32,7 +32,7 @@ fn session_cell(name: &str) -> String {
     format!(
         "<td><span class=\"s\" style=\"--c:{}\">{}</span></td>",
         rgb(c),
-        esc(name)
+        esc(crate::i18n::display(name))
     )
 }
 
@@ -83,7 +83,7 @@ fn legend() -> String {
     use crate::model::Category::*;
     let mut h = String::from("<div class=\"legend\">");
     for c in [TacticalUnderstanding, MatchPreparation, FootballingDevelopment, PhysicalRecovery, ExtraCurricular, Fixed] {
-        let _ = write!(h, "<span><i style=\"background:{}\"></i>{}</span>", rgb(c.color()), c.label());
+        let _ = write!(h, "<span><i style=\"background:{}\"></i>{}</span>", rgb(c.color()), crate::i18n::display(c.label()));
     }
     h.push_str("</div>");
     h
@@ -96,7 +96,7 @@ fn effectiveness_cards(eff: &Effectiveness) -> String {
         let _ = write!(
             h,
             "<div class=\"card\"><h3>{}</h3><div class=\"f\"><span>{}</span><b>{:.0}</b></div><div class=\"bar\"><i style=\"width:{:.0}%;background:{}\"></i></div>",
-            c.label(),
+            crate::i18n::component_label(c),
             crate::t!("onderdeel", "component"),
             v,
             v,
@@ -107,7 +107,7 @@ fn effectiveness_cards(eff: &Effectiveness) -> String {
             let _ = write!(
                 h,
                 "<div class=\"f\"><span>{}</span><b>{:.0}</b></div><div class=\"bar\"><i style=\"width:{:.0}%;background:{}\"></i></div>",
-                f.label(),
+                crate::i18n::factor_label(*f),
                 v,
                 v,
                 rgb(level_color(v))
@@ -152,7 +152,7 @@ fn projection_svg(plans: &[WeekPlan], start: &Effectiveness) -> String {
     }
     svg.push_str("</svg><div class=\"legend\">");
     for (k, f) in Factor::TACTICAL_AREAS.iter().enumerate() {
-        let _ = write!(svg, "<span><i style=\"background:{}\"></i>{}</span>", colors[k], f.label());
+        let _ = write!(svg, "<span><i style=\"background:{}\"></i>{}</span>", colors[k], crate::i18n::factor_label(*f));
     }
     svg.push_str("</div>");
     svg
@@ -163,7 +163,7 @@ pub fn html_report(title: &str, eff: &Effectiveness, plans: &[WeekPlan]) -> Stri
     let _ = write!(
         h,
         "<!doctype html><html lang=\"{}\"><head><meta charset=\"utf-8\"><meta name=\"viewport\" content=\"width=device-width,initial-scale=1\"><title>{}</title><style>{}</style></head><body><main>",
-        crate::t!("nl", "en"),
+        if crate::i18n::is_ru() { "ru" } else { crate::t!("nl", "en") },
         esc(title),
         CSS
     );
@@ -187,7 +187,7 @@ pub fn html_report(title: &str, eff: &Effectiveness, plans: &[WeekPlan]) -> Stri
         let _ = write!(
             h,
             "<tr><td><b>{}</b><br><span class=\"note\">{} · {}</span></td><td style=\"width:60%\">{}</td></tr>",
-            f.label(),
+            crate::i18n::factor_label(f),
             level_name(v),
             format!("{v:.0}"),
             esc(f.advice())
@@ -214,7 +214,7 @@ pub fn html_report(title: &str, eff: &Effectiveness, plans: &[WeekPlan]) -> Stri
             "<div class=\"card\"><h3>{}</h3><p class=\"note\">{} · focus {} · {} {} · {}: {}{}</p><div class=\"scroll\">{}</div></div>",
             esc(name),
             p.kind.label(),
-            p.focus,
+            crate::i18n::display(p.focus),
             p.matches,
             crate::t!("wedstrijd(en)", "match(es)"),
             crate::t!("weken", "weeks"),
@@ -230,7 +230,7 @@ pub fn html_report(title: &str, eff: &Effectiveness, plans: &[WeekPlan]) -> Stri
         let mut m = String::new();
         for (i, d) in p.days.iter().enumerate() {
             let on = d.slots.iter().any(|s| s == "Match");
-            let _ = write!(m, "<span class=\"m{}\">{}</span>", if on { " on" } else { "" }, &day(i)[..1]);
+            let _ = write!(m, "<span class=\"m{}\">{}</span>", if on { " on" } else { "" }, crate::i18n::initial(day(i)));
         }
         let t: Vec<String> = p.targets.iter().map(|(f, n)| format!("{}×{}", short(*f), n)).collect();
         let _ = write!(
@@ -239,7 +239,7 @@ pub fn html_report(title: &str, eff: &Effectiveness, plans: &[WeekPlan]) -> Stri
             nl_date(p.start),
             p.kind.label(),
             m,
-            p.focus,
+            crate::i18n::display(p.focus),
             esc(&p.schedule_name),
             t.join(" ")
         );
@@ -281,7 +281,7 @@ pub fn csv(plans: &[WeekPlan]) -> String {
 }
 
 pub fn output_dir() -> PathBuf {
-    crate::home().join("Documents").join("FM27 Trainer")
+    crate::home().join("Documents").join("Touchline Trainer")
 }
 
 /// Schrijft HTML, CSV en JSON; geeft het pad van de HTML terug.
